@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<invoice>
+  <number>F-2025-0001</number>
+  <vendor>Transportes Luna SC</vendor>
+  <date>2025-07-22</date>
+  <currency>EUR</currency>
+  <subtotal>27265.06</subtotal>
+  <tax>4362.41</tax>
+  <total>31627.47</total>
+</invoice>

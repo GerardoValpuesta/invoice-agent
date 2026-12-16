@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Invoice Agent</title>
+<style>
+  body { font: 15px/1.5 system-ui; max-width: 1000px; margin: 2rem auto; padding: 0 1rem; color: #1c2430; }
+  h2 { margin-top: 2rem; font-size: 1.05rem; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #e3e7ee; vertical-align: top; }
+  button { padding: .3rem .7rem; cursor: pointer; }
+  .card { border: 1px solid #e3e7ee; border-radius: 8px; padding: .75rem; margin-bottom: .75rem; }
+  pre { white-space: pre-wrap; background: #f5f7fa; padding: .5rem; font-size: 12px; }
+  .error { color: #a4262c; }
+  input[type=text] { padding: .35rem; width: 60%; }
+  .scroll { overflow-x: auto; }
+</style>
+<h1>Invoice Agent</h1>
+
+<h2>Upload</h2>
+<form id="upload">
+  <input type="file" name="file" accept=".xml,.pdf" required aria-label="Invoice file">
+  <button>Process</button>
+</form>
+<p id="upload-result" role="status"></p>
+
+<h2>Review queue</h2>
+<div id="queue"></div>
+
+<h2>Invoices</h2>
+<div class="scroll"><table>
+  <thead><tr><th>ID</th><th>Status</th><th>Number</th><th>Vendor</th><th>Date</th><th>Total</th><th>File</th></tr></thead>
+  <tbody id="invoices"></tbody>
+</table></div>
+
+<h2>Ask the agent</h2>
+<form id="ask">
+  <input type="text" name="question" placeholder="How much do we have approved, per currency?" required aria-label="Question">
+  <button>Ask</button>
+</form>
+<pre id="answer" role="status" hidden></pre>
+
+<h2>Traces and metrics</h2>
+<p id="metrics"></p>
+<div class="scroll"><table>
+  <thead><tr><th>ID</th><th>Kind</th><th>Name</th><th>Latency</th><th>Tokens in/out</th><th>Cost</th><th>Steps / error</th></tr></thead>
+  <tbody id="traces"></tbody>
+</table></div>
+
+<script>
+// Invoice content is untrusted: everything is inserted as text, never as HTML.
+function el(tag, text, parent) {
+  const node = document.createElement(tag);
+  if (text !== null && text !== undefined) node.textContent = text;
+  if (parent) parent.appendChild(node);
+  return node;
+}
+const $ = id => document.getElementById(id);
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const body = await response.json();
+  if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail));
+  return body;
+}
+const postJson = (path, body) => api(path, {
+  method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+});
+
+async function decide(id, action) {
+  const note = prompt(`Note for "${action}" (optional):`, "");
+  if (note === null) return;
+  try { await postJson(`/api/invoices/${id}/${action}`, {note}); } catch (e) { alert(e.message); }
+  refresh();
+}
+
+async function refresh() {
+  const [invoices, {metrics, traces}] = await Promise.all([api("/api/invoices"), api("/api/traces")]);
+
+  $("invoices").replaceChildren();
+  $("queue").replaceChildren();
+  for (const inv of invoices) {
+    const row = el("tr", null, $("invoices"));
+    const d = inv.data;
+    for (const value of [inv.id, inv.status, d.number, d.vendor, d.date,
+                         d.total && `${d.total} ${d.currency || ""}`, inv.filename]) {
+      el("td", value ?? "-", row);
+    }
+    if (inv.status !== "review") continue;
+    const card = el("div", null, $("queue"));
+    card.className = "card";
+    el("strong", `#${inv.id}  ${inv.filename}`, card);
+    const list = el("ul", null, card);
+    for (const issue of inv.issues) el("li", issue, list);
+    const details = el("details", null, card);
+    el("summary", "Extracted data and source text", details);
+    el("pre", JSON.stringify(d, null, 2), details);
+    el("pre", inv.source_text, details);
+    const buttons = el("p", null, card);
+    el("button", "Approve", buttons).onclick = () => decide(inv.id, "approve");
+    buttons.append(" ");
+    el("button", "Reject", buttons).onclick = () => decide(inv.id, "reject");
+  }
+  if (!$("queue").children.length) el("p", "Nothing waiting for review.", $("queue"));
+
+  $("metrics").textContent = `Runs: ${metrics.runs} | Errors: ${metrics.errors} | ` +
+    `Tokens in/out: ${metrics.input_tokens} / ${metrics.output_tokens} | ` +
+    `Average latency: ${metrics.avg_latency_ms} ms | Cost: ${metrics.cost}`;
+  $("traces").replaceChildren();
+  for (const t of traces) {
+    const row = el("tr", null, $("traces"));
+    for (const value of [t.id, t.kind, t.name, `${t.latency_ms} ms`,
+                         `${t.input_tokens} / ${t.output_tokens}`, t.cost]) el("td", value, row);
+    const cell = el("td", t.steps.join("\n"), row);
+    cell.style.whiteSpace = "pre-wrap";
+    if (t.error) el("div", t.error, cell).className = "error";
+  }
+}
+
+$("upload").onsubmit = async event => {
+  event.preventDefault();
+  const out = $("upload-result");
+  out.className = ""; out.textContent = "Processing...";
+  try {
+    const result = await api("/api/invoices", {method: "POST", body: new FormData(event.target)});
+    out.textContent = `Invoice #${result.id}: ${result.status}. ${result.issues.join("; ")}`;
+  } catch (e) { out.className = "error"; out.textContent = e.message; }
+  refresh();
+};
+
+$("ask").onsubmit = async event => {
+  event.preventDefault();
+  const out = $("answer");
+  out.hidden = false; out.textContent = "Thinking...";
+  try { out.textContent = (await postJson("/api/ask", {question: event.target.question.value})).answer; }
+  catch (e) { out.textContent = e.message; }
+  refresh();
+};
+
+refresh();
+</script>
+</html>

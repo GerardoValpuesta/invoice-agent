@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<invoice>
+  <number>F-2025-0002</number>
+  <vendor>Papeleria Norte SA</vendor>
+  <date>2025-10-02</date>
+  <currency>MXN</currency>
+  <subtotal>4150.55</subtotal>
+  <tax>664.09</tax>
+  <total>4854.64</total>
+</invoice>
