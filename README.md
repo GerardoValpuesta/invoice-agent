@@ -1,15 +1,31 @@
 # Invoice Agent
 
-Un agente que lee facturas en XML y PDF, extrae sus datos, los valida con código y envía las dudosas a revisión humana. Todo corre en local: el modelo es `gemma4:e4b` sobre Ollama.
+[![tests](https://github.com/GerardoValpuesta/invoice-agent/actions/workflows/tests.yml/badge.svg)](https://github.com/GerardoValpuesta/invoice-agent/actions/workflows/tests.yml)
+
+Un agente que lee facturas (CFDI en XML y PDF), extrae sus datos, los valida con código y envía las dudosas a revisión humana. Todo corre en local con `gemma4:e4b` sobre Ollama: con la configuración por defecto, ninguna factura sale del equipo.
 
 La regla central: **el modelo extrae, el código decide.**
 
+```mermaid
+flowchart LR
+    X[CFDI XML] --> P[Parser, sin IA]
+    F[PDF] --> M[Modelo local]
+    P --> V{Reglas en Python}
+    M --> V
+    V -->|sin problemas| A[Aprobada]
+    V -->|alguna duda o duplicado| H[Revisión humana]
+    H --> A
+    H --> R[Rechazada]
 ```
-PDF / XML -> extraer -> validar -> ¿sin problemas? -- sí --> approved
-                                          |
-                                          no --> review --> una persona aprueba o rechaza
-                  cada paso --> SQLite (auditoría + trazas) --> dashboard
-```
+
+## Resultados en breve
+
+| Qué se probó | Datos | Resultado |
+|---|---|---|
+| Parser y reglas sobre CFDI | 88 XML **reales** | 67 de ingreso procesados sin errores; 21 que no eran de ingreso (17 pagos, 4 nóminas), rechazados |
+| Extracción con IA desde PDF | 50 PDF **sintéticos** | 100% de precisión por campo, 1.1 s por factura (p50) |
+
+La extracción con IA **todavía no se ha medido con PDF reales**. Detalle y advertencias en [Resultados medidos](#resultados-medidos).
 
 ## Qué incluye
 
@@ -141,6 +157,24 @@ La latencia excluye la carga inicial del modelo en memoria.
 - El conjunto también se usó durante el desarrollo: una corrida previa de 8 facturas mostró que el modelo devolvía `21,528.28` con separador de miles, y se corrigió en código antes de la corrida de 100. No es un conjunto de prueba independiente.
 - El XML no usa el modelo; su 100% mide el parser y las reglas.
 - Las evals miden extracción y enrutamiento. El agente de consultas no tiene evals: se verificó manualmente.
+
+### CFDI reales
+
+88 XML reales de un conjunto privado que no se publica. Este camino **no usa el modelo**: mide el parser y las reglas. El script solo imprime y guarda conteos ([`evals/real_results.json`](evals/real_results.json)).
+
+| Tipo de CFDI | Cantidad | Resultado |
+|---|---|---|
+| Ingreso (I) | 67 | 67 leídos y aprobados por las reglas, 0 errores |
+| Pago (P) | 17 | Rechazados: no son facturas de ingreso |
+| Nómina (N) | 4 | Rechazados: no son facturas de ingreso |
+
+"Aprobado" significa que pasó las reglas; no hubo una revisión manual independiente de los 67. Ninguno activó la cola de revisión, así que ese camino está cubierto por tests y por las evals sintéticas.
+
+Para repetirlo con otra carpeta:
+
+```powershell
+.\.venv\Scripts\python.exe evals\run_real_evals.py C:\path\to\cfdis
+```
 
 ## Limitaciones conocidas
 

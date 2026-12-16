@@ -1,0 +1,16 @@
+{
+  "files": 88,
+  "by_type": {
+    "I": 67,
+    "P": 17,
+    "N": 4
+  },
+  "income": {
+    "auto_approved": 67,
+    "sent_to_review": 0,
+    "review_reasons": {}
+  },
+  "not_income_rejected": 21,
+  "errors": {},
+  "seconds": 0.02
+}
