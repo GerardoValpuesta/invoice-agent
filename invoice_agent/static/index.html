@@ -58,9 +58,9 @@
 <main>
 <div class="side">
 <section>
-<h2>Upload an invoice</h2>
+<h2>Upload invoices</h2>
 <form id="upload">
-  <input type="file" name="file" accept=".xml,.pdf" required aria-label="Invoice file">
+  <input type="file" name="file" accept=".xml,.pdf" multiple required aria-label="Invoice files">
   <button>Process</button>
 </form>
 <p id="upload-result" role="status"></p>
@@ -172,11 +172,30 @@ async function refresh() {
 $("upload").onsubmit = async event => {
   event.preventDefault();
   const out = $("upload-result");
-  out.className = ""; out.textContent = "Processing...";
-  try {
-    const result = await api("/api/invoices", {method: "POST", body: new FormData(event.target)});
-    out.textContent = `Invoice #${result.id}: ${result.status}. ${result.issues.join("; ")}`;
-  } catch (e) { out.className = "error"; out.textContent = e.message; }
+  const form = event.target, button = form.querySelector("button");
+  const files = [...form.file.files], counts = {}, lines = [];
+  button.disabled = form.file.disabled = true;
+  out.className = "";
+  // One at a time: a failed file must not stop the rest, and the local model serves one request.
+  for (const [i, file] of files.entries()) {
+    out.textContent = `Processing ${i + 1} of ${files.length}: ${file.name}`;
+    const body = new FormData();
+    body.append("file", file);
+    try {
+      const result = await api("/api/invoices", {method: "POST", body});
+      counts[result.status] = (counts[result.status] || 0) + 1;
+      if (files.length === 1) lines.push(`Invoice #${result.id}: ${result.status}. ${result.issues.join("; ")}`);
+    } catch (e) {
+      counts.failed = (counts.failed || 0) + 1;
+      lines.push(`${file.name}: ${e.message}`);
+    }
+  }
+  if (files.length > 1) lines.unshift(Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(", "));
+  out.style.whiteSpace = "pre-line";
+  out.className = counts.failed === files.length ? "error" : "";
+  out.textContent = lines.join("\n");
+  form.reset();
+  button.disabled = form.file.disabled = false;
   refresh();
 };
 
