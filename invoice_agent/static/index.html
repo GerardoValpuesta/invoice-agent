@@ -13,6 +13,7 @@
   * { box-sizing: border-box; }
   body { font: 15px/1.5 "Segoe UI", system-ui, sans-serif; margin: 0; background: var(--desk); color: var(--ink); }
   header { display: flex; align-items: baseline; gap: 1rem; padding: .9rem 1.5rem; background: var(--ink); color: #fff; }
+  #lang { margin-left: auto; font: inherit; font-size: 12.5px; padding: .25rem .4rem; border-radius: 6px; border: 1px solid #3a4a68; background: var(--ink); color: #fff; }
   h1 { font: 600 1.35rem var(--display); margin: 0; letter-spacing: .02em; }
   header span { font-size: 12.5px; color: #aab8d0; }
   main { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 1rem; max-width: 1280px; margin: auto; padding: 1rem 1.5rem 2rem; }
@@ -53,45 +54,49 @@
 </style>
 <header>
   <h1>Invoice Agent</h1>
-  <span>Local model extracts. Code decides. You review the doubtful ones.</span>
+  <span data-i18n>Local model extracts. Code decides. You review the doubtful ones.</span>
+  <select id="lang" aria-label="Language / Idioma">
+    <option value="en">English</option>
+    <option value="es">Español</option>
+  </select>
 </header>
 <main>
 <div class="side">
 <section>
-<h2>Upload invoices</h2>
+<h2 data-i18n>Upload invoices</h2>
 <form id="upload">
   <input type="file" name="file" accept=".xml,.pdf" multiple required aria-label="Invoice files">
-  <button>Process</button>
+  <button data-i18n>Process</button>
 </form>
 <p id="upload-result" role="status"></p>
 </section>
 <section>
-<h2>Ask the agent</h2>
+<h2 data-i18n>Ask the agent</h2>
 <form id="ask">
   <input type="text" name="question" placeholder="How much is approved?" required aria-label="Question">
-  <button>Ask</button>
+  <button data-i18n>Ask</button>
 </form>
 <pre id="answer" role="status" hidden></pre>
 </section>
 </div>
 <div class="work">
 <section>
-<h2>Review queue</h2>
+<h2 data-i18n>Review queue</h2>
 <div id="queue"></div>
 </section>
 <section>
-<h2>Invoices</h2>
+<h2 data-i18n>Invoices</h2>
 <div class="scroll"><table>
-  <thead><tr><th>ID</th><th>Status</th><th>Number</th><th>Vendor</th><th>Date</th><th>Total</th><th>File</th></tr></thead>
+  <thead><tr><th data-i18n>ID</th><th data-i18n>Status</th><th data-i18n>Number</th><th data-i18n>Vendor</th><th data-i18n>Date</th><th data-i18n>Total</th><th data-i18n>File</th></tr></thead>
   <tbody id="invoices"></tbody>
 </table></div>
 </section>
 </div>
 <section class="traces">
-<h2>Traces and metrics</h2>
+<h2 data-i18n>Traces and metrics</h2>
 <p id="metrics"></p>
 <div class="scroll"><table>
-  <thead><tr><th>ID</th><th>Kind</th><th>Name</th><th>Latency</th><th>Tokens in/out</th><th>Cost</th><th>Steps / error</th></tr></thead>
+  <thead><tr><th data-i18n>ID</th><th data-i18n>Kind</th><th data-i18n>Name</th><th data-i18n>Latency</th><th data-i18n>Tokens in/out</th><th data-i18n>Cost</th><th data-i18n>Steps / error</th></tr></thead>
   <tbody id="traces"></tbody>
 </table></div>
 </section>
@@ -107,6 +112,62 @@ function el(tag, text, parent) {
 }
 const $ = id => document.getElementById(id);
 
+// English is the source text; Spanish is applied at display time only. The API and stored data stay in English.
+const ES = {
+  "Local model extracts. Code decides. You review the doubtful ones.": "El modelo local extrae. El código decide. Tú revisas las dudosas.",
+  "Upload invoices": "Subir facturas", "Ask the agent": "Pregúntale al agente",
+  "Review queue": "Cola de revisión", "Invoices": "Facturas", "Traces and metrics": "Trazas y métricas",
+  "Process": "Procesar", "Ask": "Preguntar", "How much is approved?": "¿Cuánto hay aprobado?",
+  "Status": "Estado", "Number": "Número", "Vendor": "Proveedor", "Date": "Fecha", "File": "Archivo",
+  "Kind": "Tipo", "Name": "Nombre", "Latency": "Latencia", "Tokens in/out": "Tokens entrada/salida",
+  "Cost": "Costo", "Steps / error": "Pasos / error",
+  "approved": "aprobada", "review": "revisión", "rejected": "rechazada", "failed": "con error",
+  "Approve": "Aprobar", "Reject": "Rechazar",
+  "Note to approve (optional):": "Nota para aprobar (opcional):",
+  "Note to reject (optional):": "Nota para rechazar (opcional):",
+  "Extracted data and source text": "Datos extraídos y texto original",
+  "Nothing waiting for review.": "No hay nada esperando revisión.",
+  "Runs": "Ejecuciones", "Errors": "Errores", "Average latency": "Latencia promedio",
+  "Processing": "Procesando", "of": "de", "Invoice": "Factura", "Thinking...": "Pensando...",
+};
+const ES_MESSAGES = [
+  [/missing or unreadable field: /g, "campo faltante o ilegible: "],
+  [/negative amount: tax/g, "importe negativo: impuesto"],
+  [/negative amount: /g, "importe negativo: "],
+  [/total mismatch: (.*), but the invoice says/g, "el total no cuadra: $1, pero la factura dice"],
+  [/date is in the future: /g, "la fecha está en el futuro: "],
+  [/unsupported currency: /g, "moneda no soportada: "],
+  [/number does not appear in the document text/g, "el número no aparece en el texto del documento"],
+  [/tax (\S+) does not appear in the document text/g, "impuesto $1 no aparece en el texto del documento"],
+  [/(subtotal|total) (\S+) does not appear in the document text/g, "$1 $2 no aparece en el texto del documento"],
+  [/possible duplicate of invoice /g, "posible duplicado de la factura "],
+  [/duplicate of invoice /g, "duplicado de la factura "],
+  [/cannot approve: invoice (#\d+) with the same UUID \((.*)\) is already approved/g, "no se puede aprobar: la factura $1 con el mismo UUID ($2) ya está aprobada"],
+  [/invoice does not exist or is not waiting for review/g, "la factura no existe o no está esperando revisión"],
+  [/could not read the file: /g, "no se pudo leer el archivo: "],
+  [/expected <invoice> or a CFDI <Comprobante> as root element, got /g, "se esperaba <invoice> o un CFDI <Comprobante> como elemento raíz, llegó "],
+  [/PDF has more than (\d+) pages/g, "el PDF tiene más de $1 páginas"],
+  [/PDF text is longer than (\d+) characters/g, "el texto del PDF supera los $1 caracteres"],
+  [/malformed XML: /g, "XML mal formado: "],
+  [/XML with a DTD is not allowed/g, "no se permite XML con DTD"],
+  [/only income CFDIs \(TipoDeComprobante I\) are supported/g, "solo se aceptan CFDI de ingreso (TipoDeComprobante I)"],
+  [/file does not look like a PDF/g, "el archivo no parece un PDF"],
+  [/PDF has no text layer \(scanned image\?\)/g, "el PDF no tiene texto (¿es una imagen escaneada?)"],
+  [/only \.xml and \.pdf files are accepted/g, "solo se aceptan archivos .xml y .pdf"],
+  [/file is larger than 5 MB/g, "el archivo pesa más de 5 MB"],
+  [/Ollama is not available: /g, "Ollama no está disponible: "],
+];
+let lang = localStorage.getItem("lang") === "es" ? "es" : "en";
+const t = text => (lang === "es" && ES[text]) || text;
+const tm = text => lang === "es" ? ES_MESSAGES.reduce((s, [from, to]) => s.replace(from, to), text) : text;
+function applyLang() {
+  document.documentElement.lang = $("lang").value = lang;
+  for (const node of document.querySelectorAll("[data-i18n]")) {
+    node.textContent = t(node.dataset.i18n ||= node.textContent);
+  }
+  document.querySelector("#ask input").placeholder = t("How much is approved?");
+}
+
 async function api(path, options) {
   const response = await fetch(path, options);
   const body = await response.json();
@@ -118,9 +179,9 @@ const postJson = (path, body) => api(path, {
 });
 
 async function decide(id, action) {
-  const note = prompt(`Note for "${action}" (optional):`, "");
+  const note = prompt(t(`Note to ${action} (optional):`), "");
   if (note === null) return;
-  try { await postJson(`/api/invoices/${id}/${action}`, {note}); } catch (e) { alert(e.message); }
+  try { await postJson(`/api/invoices/${id}/${action}`, {note}); } catch (e) { alert(tm(e.message)); }
   refresh();
 }
 
@@ -133,7 +194,7 @@ async function refresh() {
     const row = el("tr", null, $("invoices"));
     const d = inv.data;
     el("td", inv.id, row);
-    el("span", inv.status, el("td", null, row)).className = `stamp ${inv.status}`;
+    el("span", t(inv.status), el("td", null, row)).className = `stamp ${inv.status}`;
     for (const value of [d.number, d.vendor, d.date,
                          d.total && `${d.total} ${d.currency || ""}`, inv.filename]) {
       el("td", value ?? "-", row);
@@ -143,29 +204,29 @@ async function refresh() {
     card.className = "card";
     el("strong", `#${inv.id}  ${inv.filename}`, card);
     const list = el("ul", null, card);
-    for (const issue of inv.issues) el("li", issue, list);
+    for (const issue of inv.issues) el("li", tm(issue), list);
     const details = el("details", null, card);
-    el("summary", "Extracted data and source text", details);
+    el("summary", t("Extracted data and source text"), details);
     el("pre", JSON.stringify(d, null, 2), details);
     el("pre", inv.source_text, details);
     const buttons = el("p", null, card);
-    el("button", "Approve", buttons).onclick = () => decide(inv.id, "approve");
+    el("button", t("Approve"), buttons).onclick = () => decide(inv.id, "approve");
     buttons.append(" ");
-    el("button", "Reject", buttons).onclick = () => decide(inv.id, "reject");
+    el("button", t("Reject"), buttons).onclick = () => decide(inv.id, "reject");
   }
-  if (!$("queue").children.length) el("p", "Nothing waiting for review.", $("queue"));
+  if (!$("queue").children.length) el("p", t("Nothing waiting for review."), $("queue"));
 
-  $("metrics").textContent = `Runs: ${metrics.runs} | Errors: ${metrics.errors} | ` +
-    `Tokens in/out: ${metrics.input_tokens} / ${metrics.output_tokens} | ` +
-    `Average latency: ${metrics.avg_latency_ms} ms | Cost: ${metrics.cost}`;
+  $("metrics").textContent = `${t("Runs")}: ${metrics.runs} | ${t("Errors")}: ${metrics.errors} | ` +
+    `${t("Tokens in/out")}: ${metrics.input_tokens} / ${metrics.output_tokens} | ` +
+    `${t("Average latency")}: ${metrics.avg_latency_ms} ms | ${t("Cost")}: ${metrics.cost}`;
   $("traces").replaceChildren();
-  for (const t of traces) {
+  for (const trace of traces) {
     const row = el("tr", null, $("traces"));
-    for (const value of [t.id, t.kind, t.name, `${t.latency_ms} ms`,
-                         `${t.input_tokens} / ${t.output_tokens}`, t.cost]) el("td", value, row);
-    const cell = el("td", t.steps.join("\n"), row);
+    for (const value of [trace.id, trace.kind, trace.name, `${trace.latency_ms} ms`,
+                         `${trace.input_tokens} / ${trace.output_tokens}`, trace.cost]) el("td", value, row);
+    const cell = el("td", trace.steps.join("\n"), row);
     cell.style.whiteSpace = "pre-wrap";
-    if (t.error) el("div", t.error, cell).className = "error";
+    if (trace.error) el("div", tm(trace.error), cell).className = "error";
   }
 }
 
@@ -178,19 +239,19 @@ $("upload").onsubmit = async event => {
   out.className = "";
   // One at a time: a failed file must not stop the rest, and the local model serves one request.
   for (const [i, file] of files.entries()) {
-    out.textContent = `Processing ${i + 1} of ${files.length}: ${file.name}`;
+    out.textContent = `${t("Processing")} ${i + 1} ${t("of")} ${files.length}: ${file.name}`;
     const body = new FormData();
     body.append("file", file);
     try {
       const result = await api("/api/invoices", {method: "POST", body});
       counts[result.status] = (counts[result.status] || 0) + 1;
-      if (files.length === 1) lines.push(`Invoice #${result.id}: ${result.status}. ${result.issues.join("; ")}`);
+      if (files.length === 1) lines.push(`${t("Invoice")} #${result.id}: ${t(result.status)}. ${result.issues.map(tm).join("; ")}`);
     } catch (e) {
       counts.failed = (counts.failed || 0) + 1;
-      lines.push(`${file.name}: ${e.message}`);
+      lines.push(`${file.name}: ${tm(e.message)}`);
     }
   }
-  if (files.length > 1) lines.unshift(Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(", "));
+  if (files.length > 1) lines.unshift(Object.entries(counts).map(([k, n]) => `${t(k)}: ${n}`).join(", "));
   out.style.whiteSpace = "pre-line";
   out.className = counts.failed === files.length ? "error" : "";
   out.textContent = lines.join("\n");
@@ -202,12 +263,20 @@ $("upload").onsubmit = async event => {
 $("ask").onsubmit = async event => {
   event.preventDefault();
   const out = $("answer");
-  out.hidden = false; out.textContent = "Thinking...";
+  out.hidden = false; out.textContent = t("Thinking...");
   try { out.textContent = (await postJson("/api/ask", {question: event.target.question.value})).answer; }
-  catch (e) { out.textContent = e.message; }
+  catch (e) { out.textContent = tm(e.message); }
   refresh();
 };
 
+$("lang").onchange = event => {
+  localStorage.setItem("lang", lang = event.target.value);
+  if (!$("upload").querySelector("button").disabled) $("upload-result").textContent = "";
+  applyLang();
+  refresh();
+};
+
+applyLang();
 refresh();
 </script>
 </html>
