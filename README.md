@@ -149,7 +149,8 @@ La latencia excluye la carga inicial del modelo en memoria.
 - Sin líneas de detalle. En CFDI se restan descuentos y retenciones; si las retenciones superan los impuestos trasladados, la factura va a revisión. Los CFDI que no son de ingreso se rechazan. Monedas: MXN, USD y EUR.
 - El control de "el monto aparece en el texto" no comprueba que aparezca *en el campo correcto*. Si el modelo intercambia dos valores que existen en el documento, solo lo detectan las demás reglas.
 - El proveedor y la fecha extraídos de un PDF no se contrastan contra el texto.
-- La detección de duplicados compara número y proveedor de forma exacta.
+- Los duplicados de CFDI se detectan por el UUID fiscal: la copia va a revisión y no se puede aprobar si otra con el mismo UUID ya está aprobada.
+- Sin UUID (PDF o XML que no es CFDI), la detección de duplicados compara número y proveedor de forma exacta y solo avisa.
 - El agente puede elegir una herramienta equivocada o redactar mal una respuesta. Es de solo lectura: no puede aprobar ni modificar nada.
 - Sin usuarios ni autenticación: está pensado para `127.0.0.1`. No debe exponerse a una red.
 - La auditoría es de solo agregado a nivel de aplicación (triggers); quien tenga acceso al archivo `.db` puede alterarla.

@@ -6,6 +6,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import extract
+
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "data" / "invoices.db"
 
 SCHEMA = """
@@ -44,6 +46,34 @@ CREATE TABLE IF NOT EXISTS traces (
 """
 
 
+class DuplicateApproval(Exception):
+    """Another invoice with the same fiscal UUID is already approved."""
+
+
+def _add_uuid_column(conn) -> None:
+    def missing():
+        return "uuid" not in [column["name"] for column in conn.execute("PRAGMA table_info(invoices)")]
+
+    if not missing():
+        return
+    with conn:
+        # Check again under the write lock: another connection may have just migrated.
+        conn.execute("BEGIN IMMEDIATE")
+        if not missing():
+            return
+        conn.execute("ALTER TABLE invoices ADD COLUMN uuid TEXT")
+        # Invoices stored before this column existed still have their XML in source_text.
+        rows = conn.execute("SELECT id, filename, source_text FROM invoices").fetchall()
+        for row in rows:
+            if not row["filename"].lower().endswith(".xml"):
+                continue
+            try:
+                uuid = extract.parse_xml(row["source_text"].encode()).get("uuid")
+            except (ValueError, SyntaxError):  # ET.ParseError is a SyntaxError
+                continue
+            conn.execute("UPDATE invoices SET uuid = ? WHERE id = ?", (uuid, row["id"]))
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -57,6 +87,7 @@ def connect():
     conn.row_factory = sqlite3.Row
     try:
         conn.executescript(SCHEMA)
+        _add_uuid_column(conn)
         with conn:
             yield conn
     finally:
@@ -99,6 +130,19 @@ def get_invoice(invoice_id: int) -> dict | None:
 def decide(invoice_id: int, decision: str, note: str) -> bool:
     """Apply a human decision. Returns False if the invoice was not waiting for review."""
     with connect() as conn:
+        # Take the write lock first, so two approvals of the same UUID can't both pass the check.
+        conn.execute("BEGIN IMMEDIATE")
+        if decision == "approved":
+            other = conn.execute(
+                """SELECT other.id, other.uuid FROM invoices this
+                   JOIN invoices other ON other.uuid = this.uuid AND other.id != this.id
+                   WHERE this.id = ? AND this.status = 'review' AND other.status = 'approved'""",
+                (invoice_id,),
+            ).fetchone()
+            if other:
+                raise DuplicateApproval(
+                    f"cannot approve: invoice #{other['id']} with the same UUID ({other['uuid']}) is already approved"
+                )
         # "AND status = 'review'" makes a double click or two reviewers safe: only one wins.
         changed = conn.execute(
             "UPDATE invoices SET status = ? WHERE id = ? AND status = 'review'", (decision, invoice_id)

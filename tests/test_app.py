@@ -205,3 +205,78 @@ def test_cfdi_non_finite_amount_is_unreadable():
 
     data = _cfdi("Infinity")
     assert parse_xml(data)["total"] is None
+
+
+UUID = "6f1c2a9e-1b2c-4d3e-8f90-123456789abc"
+
+
+def _stamped(uuid=UUID, folio="15"):
+    stamp = f'''  <cfdi:Complemento>
+    <tfd:TimbreFiscalDigital xmlns:tfd="http://www.sat.gob.mx/TimbreFiscalDigital" UUID="{uuid}"/>
+  </cfdi:Complemento>
+</cfdi:Comprobante>'''
+    xml = _cfdi("954.00").replace(b"</cfdi:Comprobante>", stamp.encode())
+    return xml.replace(b'Folio="15"', f'Folio="{folio}"'.encode())
+
+
+def test_same_uuid_twice_goes_to_review():
+    assert pipeline.process("a.xml", _stamped())["status"] == "approved"
+    # Different folio, so only the UUID can catch it.
+    result = pipeline.process("b.xml", _stamped(folio="16"))
+    assert result["status"] == "review"
+    assert result["issues"] == [f"duplicate of invoice #1 (UUID {UUID})"]
+
+
+def test_uuid_match_ignores_case():
+    pipeline.process("a.xml", _stamped(UUID.upper()))
+    result = pipeline.process("b.xml", _stamped(folio="16"))
+    assert result["issues"] == [f"duplicate of invoice #1 (UUID {UUID})"]
+
+
+def test_reupload_after_rejection_is_processed_normally(monkeypatch):
+    with db.connect() as conn:
+        conn.execute(
+            """INSERT INTO invoices (filename, status, data, issues, source_text, created_at, uuid)
+               VALUES ('old.xml', 'rejected', '{}', '[]', '', '', ?)""", (UUID,))
+    assert pipeline.process("a.xml", _stamped())["status"] == "approved"
+
+
+def test_second_copy_in_review_cannot_be_approved():
+    with db.connect() as conn:
+        for _ in range(2):
+            conn.execute(
+                """INSERT INTO invoices (filename, status, data, issues, source_text, created_at, uuid)
+                   VALUES ('a.xml', 'review', '{}', '[]', '', '', ?)""", (UUID,))
+    assert client.post("/api/invoices/1/approve", json={}).status_code == 200
+    response = client.post("/api/invoices/2/approve", json={})
+    assert response.status_code == 409
+    assert "invoice #1 with the same UUID" in response.json()["detail"]
+    assert db.get_invoice(2)["status"] == "review"
+    assert client.post("/api/invoices/2/reject", json={}).status_code == 200
+
+
+def test_concurrent_uploads_of_the_same_uuid_approve_only_one():
+    from concurrent.futures import ThreadPoolExecutor
+
+    with db.connect():
+        pass  # create the schema before the threads start
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda _: pipeline.process("a.xml", _stamped()), range(8)))
+    assert [r["status"] for r in results].count("approved") == 1
+
+
+def test_old_database_is_migrated_and_backfilled(tmp_path):
+    old = sqlite3.connect(tmp_path / "test.db")
+    old.executescript(db.SCHEMA)
+    with old:
+        old.execute(
+            """INSERT INTO invoices (filename, status, data, issues, source_text, created_at)
+               VALUES ('old.xml', 'approved', '{}', '[]', ?, '')""", (_stamped().decode(),))
+        old.execute(
+            """INSERT INTO invoices (filename, status, data, issues, source_text, created_at)
+               VALUES ('broken.xml', 'approved', '{}', '[]', 'not xml', '')""")
+    old.close()
+
+    assert db.get_invoice(1)["uuid"] == UUID
+    assert db.get_invoice(2)["uuid"] is None  # second connection: the migration is idempotent
+    assert pipeline.process("new.xml", _stamped(folio="16"))["status"] == "review"

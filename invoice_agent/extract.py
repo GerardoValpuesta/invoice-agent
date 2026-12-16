@@ -69,6 +69,8 @@ def parse_cfdi(root: ET.Element, ns: dict) -> dict:
         number = stamp.get("UUID")
 
     return {
+        # Not an Invoice field on purpose: the model is never asked for it.
+        "uuid": None if stamp is None else stamp.get("UUID", "").strip().lower() or None,
         "number": number,
         "vendor": None if emisor is None else emisor.get("Nombre") or emisor.get("Rfc"),
         "date": root.get("Fecha", "")[:10],

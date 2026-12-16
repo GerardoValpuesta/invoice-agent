@@ -69,7 +69,11 @@ class Decision(BaseModel):
 
 
 def _decide(invoice_id: int, status: str, note: str):
-    if not db.decide(invoice_id, status, note):
+    try:
+        changed = db.decide(invoice_id, status, note)
+    except db.DuplicateApproval as error:
+        raise HTTPException(409, str(error))
+    if not changed:
         raise HTTPException(409, "invoice does not exist or is not waiting for review")
     return db.get_invoice(invoice_id)
 
