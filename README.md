@@ -6,6 +6,8 @@ Un agente que lee facturas (CFDI en XML y PDF), extrae sus datos, los valida con
 
 La regla central: **el modelo extrae, el código decide.**
 
+![Demo: una factura correcta se aprueba sola y otra con el total mal va a revisión humana](docs/demo.gif)
+
 ```mermaid
 flowchart LR
     X[CFDI XML] --> P[Parser, sin IA]
