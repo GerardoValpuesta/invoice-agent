@@ -280,3 +280,40 @@ def test_old_database_is_migrated_and_backfilled(tmp_path):
     assert db.get_invoice(1)["uuid"] == UUID
     assert db.get_invoice(2)["uuid"] is None  # second connection: the migration is idempotent
     assert pipeline.process("new.xml", _stamped(folio="16"))["status"] == "review"
+
+
+def test_approval_holds_the_write_lock_during_the_duplicate_check(monkeypatch, tmp_path):
+    from contextlib import contextmanager
+
+    with db.connect() as conn:
+        conn.execute(
+            """INSERT INTO invoices (filename, status, data, issues, source_text, created_at, uuid)
+               VALUES ('a.xml', 'review', '{}', '[]', '', '', ?)""", (UUID,))
+
+    rival_got_in = []
+
+    def try_to_write(statement):
+        # Runs as the duplicate check starts: a second reviewer must not be able to write now.
+        if "JOIN invoices other" not in statement:
+            return
+        rival = sqlite3.connect(tmp_path / "test.db", timeout=0, isolation_level=None)
+        try:
+            rival.execute("BEGIN IMMEDIATE")
+            rival.execute("ROLLBACK")
+            rival_got_in.append(True)
+        except sqlite3.OperationalError:
+            rival_got_in.append(False)
+        finally:
+            rival.close()
+
+    real_connect = db.connect
+
+    @contextmanager
+    def traced_connect():
+        with real_connect() as conn:
+            conn.set_trace_callback(try_to_write)
+            yield conn
+
+    monkeypatch.setattr(db, "connect", traced_connect)
+    assert db.decide(1, "approved", "")
+    assert rival_got_in == [False]

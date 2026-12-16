@@ -5,3 +5,4 @@ pypdf==7.4.0
 mcp==2.3.0
 python-multipart==0.0.34
 pytest==9.2.0
+httpx2==2.18.1
